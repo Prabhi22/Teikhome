@@ -1,0 +1,4 @@
+cell_counts.db
+__pycache__/
+*.pyc
+.venv/
