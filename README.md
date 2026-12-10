@@ -2,7 +2,7 @@
 
 Pipeline and dashboard for analysing immune cell populations in Bob Loblaw's miraclib trial (`cell-count.csv`).
 
-**Dashboard:** _<add your deployed link here>_. Locally it runs at http://localhost:8501 after `make dashboard`.
+**Dashboard:** https://teikhome-2yqerle8lngqetub6zfuu9.streamlit.app/. Locally it runs at http://localhost:8501 after `make dashboard`.
 
 ## Quick start (GitHub Codespaces)
 
