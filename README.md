@@ -70,7 +70,7 @@ Constraints enforce the foreign keys, allowed `sex` and `response` values, non-n
 
 **Other comparisons:**
 - **Days 7 and 14 (on treatment).** Available in the dashboard's day selector and in `part3_stats_by_timepoint.csv`, each with one sample per subject. Nothing reaches q < 0.05. The smallest is B cells on day 14 (q = 0.072, responders 0.73 points lower).
-- **Subject average across days 0, 7 and 14** (`part3_stats_per_subject.csv`). CD4 T cells have the lowest adjusted p-value (q = 0.062, +0.39 points). That's not significant, and because it uses on-treatment days it can't serve as a pre-treatment predictor.
+- **Subject average across days 0, 7 and 14** (`part3_stats_per_subject.csv`). CD4 T cells are higher in responders (mean +0.64 points, Cohen's d = 0.22). That's borderline with Mann-Whitney (q = 0.062) and significant with a Welch's t-test run as a check (q = 0.023). Neither test finds a difference at baseline (q > 0.87), so this looks like an on-treatment effect, not a pre-treatment predictor.
 
 These are exploratory associations. An estimate of predictive performance would need a separate modelling and validation step.
 
