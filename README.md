@@ -14,6 +14,8 @@ make dashboard   # start the Streamlit dashboard on port 8501
 
 Codespaces forwards port 8501 automatically. Open the **Ports** tab and click the globe icon if it doesn't open by itself.
 
+The dashboard has three tabs: **Cell Frequencies** (Part 2), **Treatment Response** (Part 3, with a Baseline / Day 7 / Day 14 selector) and **Baseline Samples** (Part 4).
+
 ## Repository layout
 
 | File | Purpose |
@@ -46,7 +48,7 @@ Constraints enforce the foreign keys, allowed `sex` and `response` values, non-n
 
 ## Part 2: Frequency overview
 
-`outputs/part2_frequency_summary.csv` has one row per sample per population (52,500 rows), with columns `sample, total_count, population, count, percentage`. In the dashboard it's filterable and downloadable.
+`outputs/part2_frequency_summary.csv` has one row per sample per population (52,500 rows), with columns `sample, total_count, population, count, percentage`. In the dashboard, Cell Frequencies shows one sample at a time. The full table is under **Browse all samples**, and **Download full CSV** exports every row.
 
 ## Part 3: Responders vs non-responders
 
@@ -54,7 +56,7 @@ Constraints enforce the foreign keys, allowed `sex` and `response` values, non-n
 
 **Method:** for each population, a two-sided Mann-Whitney U test (a rank-based comparison) of responders vs non-responders, with Benjamini-Hochberg adjustment across the five populations within each analysis. A difference counts as significant when q < 0.05. Each result also reports the median difference in percentage points and the rank-biserial correlation (positive means higher in responders).
 
-**Primary analysis: baseline (day 0).** Predicting response means using values from before treatment, so the headline comparison uses each subject's single day-0 sample (331 responders, 325 non-responders).
+**Primary comparison: baseline (day 0).** Predicting response means using values from before treatment, so the headline is an exploratory group comparison of each subject's single day-0 sample (331 responders, 325 non-responders).
 
 **Result: at baseline, none of the five populations differs significantly between responders and non-responders after FDR correction.**
 
@@ -66,9 +68,9 @@ Constraints enforce the foreign keys, allowed `sex` and `response` values, non-n
 | cd4_t_cell | +0.10 | +0.012 | 0.796 | 0.885 |
 | nk_cell | +0.11 | −0.007 | 0.885 | 0.885 |
 
-**Exploratory views:**
-- **Subject average across days 0, 7 and 14.** CD4 T cells have the lowest adjusted p-value (q = 0.062, median difference +0.39 points, rank-biserial 0.11). That's not significant, and because it uses on-treatment days it can't serve as a pre-treatment predictor.
-- **Days 7 and 14 separately.** Available in the dashboard and in `part3_stats_by_timepoint.csv`. Nothing reaches q < 0.05.
+**Other comparisons:**
+- **Days 7 and 14 (on treatment).** Available in the dashboard's day selector and in `part3_stats_by_timepoint.csv`, each with one sample per subject. Nothing reaches q < 0.05. The smallest is B cells on day 14 (q = 0.072, responders 0.73 points lower).
+- **Subject average across days 0, 7 and 14** (`part3_stats_per_subject.csv`). CD4 T cells have the lowest adjusted p-value (q = 0.062, +0.39 points). That's not significant, and because it uses on-treatment days it can't serve as a pre-treatment predictor.
 
 These are exploratory associations. An estimate of predictive performance would need a separate modelling and validation step.
 

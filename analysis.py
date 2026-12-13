@@ -177,11 +177,12 @@ def baseline_breakdowns(con: sqlite3.Connection) -> dict[str, pd.DataFrame]:
     }
 
 
-def melanoma_male_responder_baseline_bcell(con: sqlite3.Connection) -> float:
-    """Mean B-cell count: melanoma, male, responders, time 0, any sample type/treatment."""
-    (value,) = con.execute(
+def melanoma_male_responder_baseline_bcell(con: sqlite3.Connection) -> tuple[float, int]:
+    """Mean raw B-cell count and sample count: melanoma, male, responders, time 0,
+    any sample type or treatment."""
+    value, n_samples = con.execute(
         """
-        SELECT AVG(c.count)
+        SELECT AVG(c.count), COUNT(*)
         FROM cell_counts c
         JOIN samples  s   ON s.sample_id    = c.sample_id
         JOIN subjects sub ON sub.subject_id = s.subject_id
@@ -192,7 +193,7 @@ def melanoma_male_responder_baseline_bcell(con: sqlite3.Connection) -> float:
           AND s.time_from_treatment_start = 0
         """
     ).fetchone()
-    return value
+    return value, n_samples
 
 
 def main() -> None:
@@ -220,9 +221,9 @@ def main() -> None:
             df.to_csv(OUT_DIR / f"part4_{name}.csv", index=False)
             print(f"  {name}: " + ", ".join(f"{value}={n}" for value, n in df.itertuples(index=False)))
 
-        avg = melanoma_male_responder_baseline_bcell(con)
+        avg, n_samples = melanoma_male_responder_baseline_bcell(con)
         (OUT_DIR / "part4_answer.txt").write_text(f"{avg:.2f}\n")
-        print(f"\nAvg B cells, melanoma male responders at time 0: {avg:.2f}")
+        print(f"\nAvg B cells, melanoma male responders at time 0: {avg:.2f} ({n_samples} samples)")
     finally:
         con.close()
 
