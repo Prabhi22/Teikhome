@@ -26,9 +26,6 @@ def connect(db_path: Path = DB_PATH) -> sqlite3.Connection:
     return sqlite3.connect(db_path)
 
 
-# --------------------------------------------------------------------------- #
-# Part 2: relative frequency of each population per sample
-# --------------------------------------------------------------------------- #
 def summary_table(con: sqlite3.Connection) -> pd.DataFrame:
     return pd.read_sql(
         "SELECT sample, total_count, population, count, percentage "
@@ -37,11 +34,8 @@ def summary_table(con: sqlite3.Connection) -> pd.DataFrame:
     )
 
 
-# --------------------------------------------------------------------------- #
-# Part 3: responders vs non-responders (melanoma, miraclib, PBMC)
-# --------------------------------------------------------------------------- #
 def responder_frequencies(con: sqlite3.Connection) -> pd.DataFrame:
-    """Per-sample relative frequencies for the Part 3 cohort."""
+    """Per-sample relative frequencies for melanoma / miraclib / PBMC responders and non-responders."""
     return pd.read_sql(
         """
         SELECT f.sample, s.subject_id AS subject, s.time_from_treatment_start,
@@ -58,15 +52,29 @@ def responder_frequencies(con: sqlite3.Connection) -> pd.DataFrame:
     )
 
 
-def _compare(df: pd.DataFrame, value: str = "percentage") -> pd.DataFrame:
-    """Two-sided Mann-Whitney U per population, with Benjamini-Hochberg FDR."""
+def baseline_frequencies(freq: pd.DataFrame) -> pd.DataFrame:
+    """Day-0 values. Raises if any subject has more than one baseline value per population."""
+    baseline = freq[freq.time_from_treatment_start == 0]
+    if baseline.duplicated(["subject", "population"]).any():
+        raise ValueError("Expected one baseline sample per subject")
+    return baseline
+
+
+def subject_means(freq: pd.DataFrame) -> pd.DataFrame:
+    """Each subject's mean percentage across all collection days (0, 7 and 14)."""
+    return freq.groupby(["subject", "response", "population"], as_index=False)["percentage"].mean()
+
+
+def _compare(df: pd.DataFrame) -> pd.DataFrame:
+    """Two-sided Mann-Whitney U (a rank-based comparison) per population, with
+    Benjamini-Hochberg adjustment across the populations in this analysis."""
     rows = []
-    for pop, g in df.groupby("population"):
-        yes = g.loc[g.response == "yes", value]
-        no = g.loc[g.response == "no", value]
+    for population, group in df.groupby("population"):
+        yes = group.loc[group.response == "yes", "percentage"]
+        no = group.loc[group.response == "no", "percentage"]
         u, p = stats.mannwhitneyu(yes, no, alternative="two-sided")
         rows.append({
-            "population": pop,
+            "population": population,
             "n_responders": len(yes),
             "n_non_responders": len(no),
             "median_responders": yes.median(),
@@ -83,51 +91,52 @@ def _compare(df: pd.DataFrame, value: str = "percentage") -> pd.DataFrame:
 
 
 def responder_stats(freq: pd.DataFrame) -> dict[str, pd.DataFrame]:
-    """Primary test plus two robustness checks.
+    """Responder vs non-responder comparisons.
 
-    - all_samples: every PBMC sample (as the brief asks). Each subject
-      contributes 3 timepoints, so samples are not fully independent.
-    - per_subject: average each subject's timepoints first, so every patient
-      counts once. This is the statistically cleaner unit.
-    - by_timepoint: the test at each timepoint separately (0 = baseline,
-      which is what matters for *predicting* response before treatment).
+    - baseline: day 0 only, one value per subject. This is the comparison for
+      predicting response before treatment.
+    - by_timepoint: each collection day separately; days 7 and 14 are exploratory.
+    - per_subject: each subject's mean across days 0, 7 and 14.
+    - all_samples: pooled across days. Each subject contributes three samples,
+      so the samples are not independent and these p-values overstate the
+      evidence. Kept for reproducibility, not for decisions.
     """
-    per_subject = (
-        freq.groupby(["subject", "response", "population"], as_index=False)["percentage"].mean()
-    )
-    by_time = []
-    for t, g in freq.groupby("time_from_treatment_start"):
-        res = _compare(g)
-        res.insert(0, "time_from_treatment_start", t)
-        by_time.append(res)
+    by_timepoint = []
+    for timepoint, group in freq.groupby("time_from_treatment_start"):
+        result = _compare(group)
+        result.insert(0, "time_from_treatment_start", timepoint)
+        by_timepoint.append(result)
     return {
+        "baseline": _compare(baseline_frequencies(freq)),
+        "by_timepoint": pd.concat(by_timepoint, ignore_index=True),
+        "per_subject": _compare(subject_means(freq)),
         "all_samples": _compare(freq),
-        "per_subject": _compare(per_subject),
-        "by_timepoint": pd.concat(by_time, ignore_index=True),
     }
 
 
 def boxplot_figure(freq: pd.DataFrame):
-    pops = sorted(freq.population.unique())
-    fig, axes = plt.subplots(1, len(pops), figsize=(3.2 * len(pops), 4.2), sharey=False)
-    for ax, pop in zip(axes, pops):
-        g = freq[freq.population == pop]
-        data = [g.loc[g.response == r, "percentage"] for r in ("yes", "no")]
-        bp = ax.boxplot(data, tick_labels=["Responder", "Non-responder"],
-                        patch_artist=True, widths=0.6, showfliers=False)
-        for patch, color in zip(bp["boxes"], ["#257de0", "#f47230"]):
+    """Descriptive boxplots of all samples (repeated samples per subject)."""
+    populations = sorted(freq.population.unique())
+    fig, axes = plt.subplots(1, len(populations), figsize=(3.2 * len(populations), 4.4))
+    for ax, population in zip(axes, populations):
+        group = freq[freq.population == population]
+        data = [group.loc[group.response == response, "percentage"] for response in ("yes", "no")]
+        boxes = ax.boxplot(data, tick_labels=["Responder", "Non-responder"],
+                           patch_artist=True, widths=0.6, showfliers=False)
+        for patch, color in zip(boxes["boxes"], ["#257de0", "#f47230"]):
             patch.set_facecolor(color)
             patch.set_alpha(0.75)
-        ax.set_title(pop)
-        ax.set_ylabel("Relative frequency (%)" if pop == pops[0] else "")
-    fig.suptitle("Melanoma / miraclib / PBMC: responders vs non-responders")
+        ax.set_title(population)
+        ax.set_ylabel("Relative frequency (%)" if population == populations[0] else "")
+    fig.suptitle(
+        "All samples (descriptive): melanoma / miraclib / PBMC, "
+        f"{freq['sample'].nunique():,} samples from {freq['subject'].nunique():,} subjects "
+        "(days 0, 7, 14)"
+    )
     fig.tight_layout()
     return fig
 
 
-# --------------------------------------------------------------------------- #
-# Part 4: baseline subset queries
-# --------------------------------------------------------------------------- #
 BASELINE_FILTER = """
     sub.condition = 'melanoma'
     AND sub.treatment = 'miraclib'
@@ -150,7 +159,7 @@ def baseline_samples(con: sqlite3.Connection) -> pd.DataFrame:
 
 
 def baseline_breakdowns(con: sqlite3.Connection) -> dict[str, pd.DataFrame]:
-    def q(group_col: str, count_expr: str, label: str) -> pd.DataFrame:
+    def count_by(group_col: str, count_expr: str, label: str) -> pd.DataFrame:
         return pd.read_sql(
             f"""
             SELECT {group_col} AS {label}, {count_expr} AS n
@@ -162,9 +171,9 @@ def baseline_breakdowns(con: sqlite3.Connection) -> dict[str, pd.DataFrame]:
         )
 
     return {
-        "samples_per_project": q("sub.project_id", "COUNT(*)", "project"),
-        "subjects_by_response": q("sub.response", "COUNT(DISTINCT sub.subject_id)", "response"),
-        "subjects_by_sex": q("sub.sex", "COUNT(DISTINCT sub.subject_id)", "sex"),
+        "samples_per_project": count_by("sub.project_id", "COUNT(*)", "project"),
+        "subjects_by_response": count_by("sub.response", "COUNT(DISTINCT sub.subject_id)", "response"),
+        "subjects_by_sex": count_by("sub.sex", "COUNT(DISTINCT sub.subject_id)", "sex"),
     }
 
 
@@ -186,7 +195,6 @@ def melanoma_male_responder_baseline_bcell(con: sqlite3.Connection) -> float:
     return value
 
 
-# --------------------------------------------------------------------------- #
 def main() -> None:
     OUT_DIR.mkdir(exist_ok=True)
     con = connect()
@@ -200,18 +208,17 @@ def main() -> None:
         for name, df in results.items():
             df.to_csv(OUT_DIR / f"part3_stats_{name}.csv", index=False)
         boxplot_figure(freq).savefig(OUT_DIR / "part3_boxplot.png", dpi=150)
-        print("\nPart 3: Mann-Whitney U, BH-adjusted (all PBMC samples)")
-        print(results["all_samples"][["population", "median_diff", "effect_size_rbc",
-                                      "p_value", "q_value", "significant"]].to_string(index=False))
-        print("\nPart 3 robustness: one value per subject")
-        print(results["per_subject"][["population", "p_value", "q_value",
-                                      "significant"]].to_string(index=False))
+        columns = ["population", "median_diff", "effect_size_rbc", "p_value", "q_value", "significant"]
+        print("\nPart 3 (primary): baseline (day 0), Mann-Whitney U, BH-adjusted")
+        print(results["baseline"][columns].to_string(index=False))
+        print("\nPart 3: subject average across days 0, 7 and 14")
+        print(results["per_subject"][columns].to_string(index=False))
 
         baseline_samples(con).to_csv(OUT_DIR / "part4_baseline_samples.csv", index=False)
         print("\nPart 4: melanoma / miraclib / PBMC / baseline")
         for name, df in baseline_breakdowns(con).items():
             df.to_csv(OUT_DIR / f"part4_{name}.csv", index=False)
-            print(f"  {name}: " + ", ".join(f"{a}={b}" for a, b in df.itertuples(index=False)))
+            print(f"  {name}: " + ", ".join(f"{value}={n}" for value, n in df.itertuples(index=False)))
 
         avg = melanoma_male_responder_baseline_bcell(con)
         (OUT_DIR / "part4_answer.txt").write_text(f"{avg:.2f}\n")

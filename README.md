@@ -21,7 +21,7 @@ Codespaces forwards port 8501 automatically. Open the **Ports** tab and click th
 | `load_data.py` | **Part 1.** Creates the SQLite schema and loads `cell-count.csv` into `cell_counts.db` |
 | `analysis.py` | **Parts 2–4.** Query and statistics functions; run directly, it writes results to `outputs/` |
 | `dashboard.py` | Streamlit dashboard. It imports the same functions from `analysis.py`, so its numbers match `outputs/` |
-| `outputs/` | Generated tables (CSV), the boxplot (PNG) and the Part 4 answer |
+| `outputs/` | Generated tables (CSV), the descriptive boxplot (PNG) and the Part 4 answer |
 | `Makefile` | `setup`, `pipeline`, `dashboard` (plus `clean`) |
 
 ## Part 1: Database schema
@@ -40,52 +40,48 @@ populations (population PK)
 VIEW sample_frequencies: sample, total_count, population, count, percentage
 ```
 
-**Design rationale**
+Project, condition, age, sex, treatment and response were consistent across each subject's samples, so I stored those fields once per subject. The loader stops with an error if a subject ever has conflicting values. Sample type and collection day belong to the sample. Each measured population gets its own count row, which the frequency view divides by the sum of the five measured populations. A blank response in the CSV (healthy, untreated subjects) is stored as `NULL`.
 
-- **Normalised by grain.** In the CSV, project, condition, age, sex, treatment and response never vary within a subject. The loader checks this. So they're stored once per subject, not repeated on every sample. Sample-level fields (type, timepoint) live on `samples`.
-- **Cell counts in long format.** Each (sample, population) pair is one row, not five fixed columns. A new population (say a `treg` panel) is just a new row in `populations` and new count rows, with no schema migration and no query changes. Per-population aggregates are a simple `GROUP BY population`.
-- **Integrity in the database.** Foreign keys, `CHECK` constraints on `sex`, `response` and non-negative counts, and a composite primary key that blocks duplicate measurements.
-- **Indexes match the access patterns.** The analyses filter on condition, treatment, sample type and timepoint, and join samples to subjects. Those columns are indexed.
-- **Derived data as a view.** Part 2's relative frequencies are a SQL view using window functions, so they're always consistent with the raw counts.
-
-**Scaling to hundreds of projects and thousands of samples.** The same design holds:
-- `projects` can take more metadata (sponsor, indication, protocol) without touching other tables.
-- Long-format counts grow linearly and stay index-friendly. Assay-level metadata (panel, batch, run date) would fit in an `assays` table that `cell_counts` references.
-- For much larger volumes or many concurrent users, the schema ports almost unchanged to Postgres, and the frequency view could become a materialised table refreshed at load time.
+Constraints enforce the foreign keys, allowed `sex` and `response` values, non-negative counts and one count per sample and population. `load_data.py` builds the database in a temporary file and replaces `cell_counts.db` only after every insert has committed, so an empty or invalid CSV leaves the previous database intact.
 
 ## Part 2: Frequency overview
 
-`outputs/part2_frequency_summary.csv` has one row per sample per population, with columns `sample, total_count, population, count, percentage`. In the dashboard it's filterable and downloadable.
+`outputs/part2_frequency_summary.csv` has one row per sample per population (52,500 rows), with columns `sample, total_count, population, count, percentage`. In the dashboard it's filterable and downloadable.
 
 ## Part 3: Responders vs non-responders
 
-**Cohort:** melanoma, miraclib, PBMC samples, response = yes/no.
+**Cohort:** melanoma, miraclib, PBMC, response yes or no. That's 1,968 samples from 656 subjects, each sampled on days 0, 7 and 14.
 
-**Method**
-- **Test:** two-sided **Mann-Whitney U** for each population. It's non-parametric because relative frequencies are bounded percentages and not assumed normal.
-- **Multiple testing:** five populations are tested, so p-values get a **Benjamini-Hochberg FDR** correction, and significance means q < 0.05.
-- **Effect size:** the rank-biserial correlation (positive means higher in responders), alongside the median difference.
-- **Repeated measures:** every subject has samples at days 0, 7 and 14, so samples aren't independent. Besides the primary all-samples test, I also run it (a) with one averaged value per subject, and (b) at each timepoint separately.
+**Method:** for each population, a two-sided Mann-Whitney U test (a rank-based comparison) of responders vs non-responders, with Benjamini-Hochberg adjustment across the five populations within each analysis. A difference counts as significant when q < 0.05. Each result also reports the median difference in percentage points and the rank-biserial correlation (positive means higher in responders).
 
-**Results** (`outputs/part3_stats_*.csv`, boxplot in `outputs/part3_boxplot.png`)
+**Primary analysis: baseline (day 0).** Predicting response means using values from before treatment, so the headline comparison uses each subject's single day-0 sample (331 responders, 325 non-responders).
 
-| population | median diff (resp − non-resp, % points) | p | q (BH) |
-|---|---|---|---|
-| cd4_t_cell | +0.56 | 0.013 | 0.067 |
-| b_cell | −0.36 | 0.056 | 0.139 |
-| nk_cell | −0.29 | 0.121 | 0.202 |
-| monocyte | −0.33 | 0.163 | 0.204 |
-| cd8_t_cell | +0.12 | 0.639 | 0.639 |
+**Result: at baseline, none of the five populations differs significantly between responders and non-responders after FDR correction.**
 
-**Conclusion:**
-- **CD4 T cells** are the only population with a nominally significant difference (p = 0.013, slightly higher in responders). The result holds when each subject counts once (p = 0.012).
-- **After correcting for five tests, no population reaches significance** (q = 0.067), and the effect is small (rank-biserial ≈ 0.06).
-- **At baseline (day 0) no population differs** (all p > 0.2). That matters for *predicting* response before treatment.
-- CD4 is a lead worth following up with more subjects or a pre-registered test, not yet strong evidence of a predictive biomarker.
+| population | median diff (resp − non-resp, points) | rank-biserial | p | q (BH) |
+|---|---|---|---|---|
+| monocyte | −0.68 | −0.056 | 0.211 | 0.885 |
+| cd8_t_cell | −0.21 | −0.029 | 0.514 | 0.885 |
+| b_cell | +0.03 | +0.027 | 0.549 | 0.885 |
+| cd4_t_cell | +0.10 | +0.012 | 0.796 | 0.885 |
+| nk_cell | +0.11 | −0.007 | 0.885 | 0.885 |
+
+**Exploratory views:**
+- **Subject average across days 0, 7 and 14.** CD4 T cells have the lowest adjusted p-value (q = 0.062, median difference +0.39 points, rank-biserial 0.11). That's not significant, and because it uses on-treatment days it can't serve as a pre-treatment predictor.
+- **Days 7 and 14 separately.** Available in the dashboard and in `part3_stats_by_timepoint.csv`. Nothing reaches q < 0.05.
+
+These are exploratory associations. An estimate of predictive performance would need a separate modelling and validation step.
+
+**Output files:**
+- `part3_stats_baseline.csv`: primary analysis.
+- `part3_stats_per_subject.csv`: subject average across days 0, 7 and 14.
+- `part3_stats_by_timepoint.csv`: each collection day separately.
+- `part3_stats_all_samples.csv`: pooled across all 1,968 samples, kept for reproducibility only. Each subject contributes three samples, so they aren't independent and these p-values overstate the evidence.
+- `part3_boxplot.png`: descriptive boxplots of all samples, labelled with sample and subject counts.
 
 ## Part 4: Baseline subset
 
-**Filter:** melanoma, miraclib, PBMC, `time_from_treatment_start = 0`, which gives 656 samples.
+**Filter:** melanoma, miraclib, PBMC, day 0. That gives 656 samples.
 
 | Breakdown | Result |
 |---|---|
@@ -93,5 +89,6 @@ VIEW sample_frequencies: sample, total_count, population, count, percentage
 | Subjects by response | responders: 331, non-responders: 325 |
 | Subjects by sex | male: 344, female: 312 |
 
-**Question:** among melanoma males of all sample and treatment types, what is the average B-cell count for responders at time 0?
-**Answer: 10206.15** (485 samples; also in `outputs/part4_answer.txt`).
+The project breakdown counts samples, as the brief asks. Response and sex are subject attributes, so those breakdowns count distinct subjects. With one baseline sample per subject, both counts happen to match here.
+
+**Separate B-cell question:** among melanoma males, the average B-cell count for responders at day 0 is **10206.15** (485 samples). This uses the raw B-cell count, not the percentage, and includes all sample types (PBMC and WB) and all treatments. The value is also in `outputs/part4_answer.txt`.
