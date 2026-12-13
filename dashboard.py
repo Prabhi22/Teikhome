@@ -3,6 +3,7 @@
 import subprocess
 import sys
 
+import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
@@ -11,6 +12,13 @@ import analysis as A
 
 COLORS = {"yes": "#257de0", "no": "#f47230"}
 LABELS = {"yes": "Responder", "no": "Non-responder"}
+POPULATION_LABELS = {
+    "b_cell": "B cells",
+    "cd4_t_cell": "CD4 T cells",
+    "cd8_t_cell": "CD8 T cells",
+    "monocyte": "Monocytes",
+    "nk_cell": "NK cells",
+}
 
 st.set_page_config(page_title="Loblaw Bio - Miraclib Immune Profiling", layout="wide")
 
@@ -38,37 +46,44 @@ def load(db_mtime: float):
 summary, freq, stats, baseline, breakdowns, answer = load(A.DB_PATH.stat().st_mtime)
 
 st.title("Miraclib clinical trial: immune cell populations")
-st.caption("Loblaw Bio · data from cell-count.csv, loaded into SQLite by load_data.py")
 
-tab2, tab3, tab4 = st.tabs([
-    "Part 2 · Frequency overview",
-    "Part 3 · Responders vs non-responders",
-    "Part 4 · Baseline subset",
-])
+tab2, tab3, tab4 = st.tabs(["Cell Frequencies", "Treatment Response", "Baseline Samples"])
 
 with tab2:
-    st.subheader("Relative frequency of each cell population per sample")
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Samples", f"{summary['sample'].nunique():,}")
-    c2.metric("Populations", summary["population"].nunique())
-    c3.metric("Rows", f"{len(summary):,}")
-
-    f1, f2 = st.columns([2, 1])
-    picked = f1.multiselect("Filter samples (blank = all)", sorted(summary["sample"].unique()))
-    pops = f2.multiselect("Populations", sorted(summary["population"].unique()))
-    view = summary
-    if picked:
-        view = view[view["sample"].isin(picked)]
-    if pops:
-        view = view[view["population"].isin(pops)]
+    sample_ids = sorted(summary["sample"].unique())
+    selected = st.selectbox("Sample (type to search)", sample_ids, index=0)
+    detail = summary[summary["sample"] == selected]
+    st.markdown(f"**{selected} · {int(detail['total_count'].iloc[0]):,} total cells**")
+    detail_view = pd.DataFrame({
+        "Population": detail["population"].map(POPULATION_LABELS),
+        "Cell count": detail["count"],
+        "Share of sample": detail["percentage"],
+    })
     st.dataframe(
-        view, hide_index=True, use_container_width=True,
-        column_config={"percentage": st.column_config.NumberColumn(format="%.2f%%")},
+        detail_view.style.format({"Cell count": "{:,}", "Share of sample": "{:.2f}%"}),
+        hide_index=True, use_container_width=True,
     )
-    st.download_button("Download CSV", view.to_csv(index=False), "frequency_summary.csv")
+    st.caption("Share of sample is each population's count divided by the sum of the "
+               "five measured populations.")
+
+    with st.expander(f"Browse all samples ({len(sample_ids):,} samples, {len(summary):,} rows)"):
+        f1, f2 = st.columns([2, 1])
+        picked = f1.multiselect("Filter samples (blank = all)", sample_ids)
+        pops = f2.multiselect("Populations", sorted(summary["population"].unique()))
+        view = summary
+        if picked:
+            view = view[view["sample"].isin(picked)]
+        if pops:
+            view = view[view["population"].isin(pops)]
+        st.dataframe(
+            view, hide_index=True, use_container_width=True,
+            column_config={"percentage": st.column_config.NumberColumn(format="%.2f%%")},
+        )
+        st.caption("Filters change the table only. The download always contains every sample.")
+    st.download_button("Download full CSV", summary.to_csv(index=False), "frequency_summary.csv")
 
 with tab3:
-    st.subheader("Melanoma patients on miraclib, PBMC samples")
+    st.caption("Melanoma · miraclib · PBMC")
 
     baseline_stats = stats["baseline"]
     if baseline_stats["significant"].any():
@@ -174,7 +189,7 @@ with tab3:
             )
 
 with tab4:
-    st.subheader("Melanoma · miraclib · PBMC · baseline (day 0)")
+    st.caption("Melanoma · miraclib · PBMC · day 0")
     st.metric("Baseline samples", len(baseline))
 
     titles = {
@@ -191,8 +206,7 @@ with tab4:
         st.dataframe(baseline, hide_index=True, use_container_width=True)
 
     st.divider()
-    st.markdown(
-        "**Melanoma males (all sample and treatment types), responders, day 0: "
-        "average raw B-cell count**"
-    )
-    st.metric("Average b_cell count", f"{answer:.2f}")
+    st.markdown("**Average raw B-cell count: male melanoma responders at day 0**")
+    st.caption("Uses all sample types and treatments, so this is a different cohort from "
+               "the miraclib / PBMC tables above.")
+    st.metric("Average raw B-cell count", f"{answer:,.2f}")
